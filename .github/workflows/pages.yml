@@ -1,41 +1,58 @@
-name: Publish Armour Astir reference
+name: 發布Armour Astir: Advent加密網站
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
 concurrency:
   group: pages
   cancel-in-progress: false
+
 jobs:
-  publish:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 檢查發布內容
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q 'globalThis.ARMOUR_LOCKED' site/locked-config.js
+          cmp site/index.html site/404.html
+          test -f site/_locked/manifest.bin
+          find site -type f -print | LC_ALL=C sort > "$RUNNER_TEMP/locked-files"
+          sed -E 's/^[[:xdigit:]]{64}  //' site.sha256 > "$RUNNER_TEMP/manifest-files"
+          diff -u "$RUNNER_TEMP/manifest-files" "$RUNNER_TEMP/locked-files"
+          while IFS= read -r file; do
+            case "$file" in
+              site/index.html|site/404.html|site/locked-config.js|site/unlock.js|site/unlock.css|site/protected-worker.js|site/protected-session.js|site/robots.txt|site/.nojekyll) ;;
+              site/_locked/*.bin)
+                [[ "$file" =~ ^site/_locked/(manifest|[a-f0-9]{48})\.bin$ ]]
+                [[ "$(head -c 4 "$file")" == MBL1 ]]
+                ;;
+              *) exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/locked-files"
+          sha256sum --strict --check --quiet site.sha256
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Check page coverage and build
-        run: python scripts/build.py
-      - name: Validate release
-        run: |
-          python scripts/validate.py
-          node --check site/app.js
-          node --check site/data.js
-          node --check site/gm-data.js
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-      - name: Deploy
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v4
