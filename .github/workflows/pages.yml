@@ -1,4 +1,4 @@
-name: 發布Armour Astir: Advent加密網站
+name: "發布 Armour Astir Advent 加密網站"
 
 on:
   push:
